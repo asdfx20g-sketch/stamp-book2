@@ -453,6 +453,7 @@ td.due.z{color:#CDC2E2;font-weight:500}
         <label class="f" style="margin-top:12px">타임</label>
         <div class="seg" id="pickTime"></div>
         <div style="height:14px"></div>
+        <p class="hint" style="margin:0 0 10px">이름 옆 숫자 칸에서 도장 수를 직접 고칠 수 있어요.</p>
         <div class="roster" id="roster"></div>
         <label class="f"><b id="clsLabel"></b>에 추가할 이름 — 한 줄에 한 명씩</label>
         <textarea id="bulk" placeholder="지민&#10;서준&#10;하윤"></textarea>
@@ -517,6 +518,7 @@ td.due.z{color:#CDC2E2;font-weight:500}
     <div class="body"><p class="askmsg" id="askMsg"></p></div>
     <div class="fbar">
       <button class="btn" id="askNo">취소</button>
+      <button class="btn" id="askAlt" style="display:none"></button>
       <button class="btn danger" id="askYes">삭제</button>
     </div>
   </div>
@@ -649,8 +651,8 @@ function coin(){
 const board=document.getElementById('board');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const filledCount=n=>{ if(n<=0) return 0; const r=S.rate; return n%r===0?r:n%r; };
-const dollars=n=>n>0?Math.floor(n/S.rate):0;
-const leftover=n=>n<=0?n:n%S.rate;
+const dollars=n=>n>0?Math.round(n/S.rate):0;
+const leftover=n=>n<=0?n:Math.max(0,n-dollars(n)*S.rate);
 
 function cardNode(st,i){
   const el=document.createElement('div');
@@ -809,7 +811,15 @@ document.querySelectorAll('.veil').forEach(v=>{
 document.addEventListener('keydown',e=>{ if(e.key==='Escape') document.querySelectorAll('.veil.open').forEach(v=>v.classList.remove('open')); });
 
 let askCb=null;
-function ask(msg,cb,label){
+let askAltCb=null;
+document.getElementById('askAlt').onclick=()=>{
+  document.getElementById('askVeil').classList.remove('open');
+  const f=askAltCb; askAltCb=null; askCb=null; if(f) f();
+};
+function ask(msg,cb,label,alt){
+  const ab=document.getElementById('askAlt');
+  if(alt){ ab.style.display=''; ab.textContent=alt.label; askAltCb=alt.cb; }
+  else { ab.style.display='none'; askAltCb=null; }
   document.getElementById('askMsg').textContent=msg;
   document.getElementById('askYes').textContent=label||'삭제';
   askCb=cb; open('askVeil');
@@ -843,8 +853,9 @@ function drawMoney(){
     <table><thead><tr><th>이름</th><th>도장</th><th>쓸 수 있는 돈</th><th>남는 도장</th><th></th></tr></thead>
     <tbody>${rows}</tbody></table>
     <div class="total"><span>지금 쓸 수 있는 돈 전체</span><b>$${sum}</b></div>
-    <p class="hint">아이가 돈을 다 쓰면 <b>사용 완료</b>를 눌러 주세요. 바꾼 만큼 도장이 빠지고 달러는 0으로,
-    아직 10개를 못 채운 남는 도장은 그대로 남아서 다음 환전 때 이어져요.</p>`
+    <p class="hint">달러는 <b>반올림</b>으로 계산해요. 도장 ${S.rate}개 기준일 때 177개면 11.8 → <b>$12</b>예요.<br>
+    아이가 돈을 다 쓰면 <b>사용 완료</b>를 눌러 주세요. 올려서 바꾼 경우 모자란 도장은 세지 않고 0개가 되고,
+    깎여서 바꾼 경우 남는 도장은 다음 환전 때 그대로 이어져요.</p>`
     : '<p class="hint">학생을 먼저 추가해 주세요.</p>';
   document.getElementById('payAllBtn').disabled=!sum;
   document.getElementById('undoBtn').style.display=lastUse?'inline-block':'none';
@@ -892,9 +903,9 @@ function today(){
 }
 function pay(s){
   if(!s) return;
-  const d=dollars(s.stamps); if(!d) return;
-  s.stamps-=d*S.rate;
-  s.hist=(s.hist||[]).concat([{d,t:today(),r:S.rate}]).slice(-2);
+  const before=s.stamps, d=dollars(before); if(!d) return;
+  s.stamps=Math.max(0,before-d*S.rate);
+  s.hist=(s.hist||[]).concat([{d,t:today(),r:S.rate,n:before-s.stamps}]).slice(-2);
 }
 
 /* ---------------- 환전 기록 ---------------- */
@@ -913,9 +924,9 @@ function drawHist(){
         return `<div class="hrow">
           <div class="hname"><span>${esc(s.name)}</span></div>
           <div class="hchips">
-            ${h.map((x,i)=>`<span class="chip hist"><i>${dt(x.t)}</i><b>$${x.d}</b>
+            ${h.map((x,i)=>`<span class="chip hist"><i>${dt(x.t)}${x.r?` · ${x.r}개 기준`:' · 기준 모름'}</i><b>$${x.d}</b>
               <button type="button" class="ub" data-undo="use|${s.id}|${i}">되돌리기</button></span>`).join('')}
-            ${L.map((x,i)=>`<span class="chip loanc"><i>${dt(x.t)}</i><b>대출 $${x.d}</b>
+            ${L.map((x,i)=>`<span class="chip loanc"><i>${dt(x.t)}${x.r?` · ${x.r}개 기준`:' · 기준 모름'}</i><b>대출 $${x.d}</b>
               ${s.stamps<0
                 ? `<button type="button" class="ub" data-undo="loan|${s.id}|${i}">되돌리기</button>`
                 : '<span class="ub" style="opacity:.7">다 갚음</span>'}</span>`).join('')}
@@ -928,16 +939,23 @@ document.getElementById('histBody').onclick=e=>{
   const s=cls().students.find(x=>x.id===sid); if(!s) return;
   const arr=kind==='use'?(s.hist||[]):(s.loans||[]);
   const en=arr[idx]; if(!en) return;
-  const r=Number(en.r)||S.rate, back=en.d*r;
-  const what=kind==='use'
-    ? `${s.name}의 ${dt(en.t)} 환전 $${en.d}를 되돌릴까요? 도장 ${back}개가 다시 돌아와요.`
-    : `${s.name}의 ${dt(en.t)} 대출 $${en.d}를 되돌릴까요? 빚 ${back}개가 사라져요.`;
-  ask(what,()=>{
+  const known=Number(en.n)||(Number(en.r)?en.d*Number(en.r):0);
+  const apply=back=>{
     s.stamps=Math.max(-999,Math.min(9999,s.stamps+back));
     if(kind==='use') s.hist=arr.filter((_,i)=>i!==idx);
     else s.loans=arr.filter((_,i)=>i!==idx);
     save(); drawHist(); render();
-  },'되돌리기');
+  };
+  const word=kind==='use'?'환전':'대출';
+  if(known){
+    const line=kind==='use'
+      ? `${s.name}의 ${dt(en.t)} 환전 $${en.d}를 되돌릴까요? 그때 ${en.r||Math.round(known/en.d)}개 기준이었으니 도장 ${known}개가 돌아와요.`
+      : `${s.name}의 ${dt(en.t)} 대출 $${en.d}를 되돌릴까요? 빚 ${known}개가 사라져요.`;
+    ask(line,()=>apply(known),'되돌리기');
+    return;
+  }
+  ask(`${s.name}의 ${dt(en.t)} ${word} $${en.d}는 도장 기준이 기록되지 않은 예전 건이에요. 그때 기준을 골라 주세요.\n\n· 10개 기준이면 도장 ${en.d*10}개\n· 15개 기준이면 도장 ${en.d*15}개`,
+    ()=>apply(en.d*15), '15개 기준', {label:'10개 기준', cb:()=>apply(en.d*10)});
 };
 
 /* ---------------- 대출 ---------------- */
@@ -980,7 +998,7 @@ document.getElementById('loanTable').onclick=e=>{
   const r=S.rate, need=loanAmt*r;
   ask(`${s.name}에게 $${loanAmt}를 대출할까요? 도장 ${need}개가 빠지고, ${need}개를 다 모아야 0개가 돼요.`,()=>{
     s.stamps=Math.max(-999,s.stamps-need);
-    s.loans=(s.loans||[]).concat([{d:loanAmt,t:today(),r}]).slice(-2);
+    s.loans=(s.loans||[]).concat([{d:loanAmt,t:today(),r,n:need}]).slice(-2);
     save(); drawLoan(); render(); thunk();
   },'대출하기');
 };
@@ -1001,7 +1019,8 @@ function drawSet(){
   document.getElementById('clsLabel').textContent=label(c);
   document.getElementById('roster').innerHTML=c.students.length?c.students.map(s=>
     `<div class="rrow"><input class="ren" data-sren="${s.id}" value="${esc(s.name)}" aria-label="학생 이름" maxlength="12">
-     <small>도장 ${s.stamps}개</small>
+     <input class="ren num" type="number" data-sstamp="${s.id}" value="${s.stamps}" aria-label="${esc(s.name)} 도장 수" style="flex:0 0 78px;text-align:center">
+     <small>개</small>
      <button type="button" class="btn sm danger" data-del="${s.id}">삭제</button></div>`).join('')
     : `<p class="hint" style="margin:0 0 14px">${esc(label(c))}에 아직 학생이 없어요.</p>`;
   document.getElementById('clsList').innerHTML=roomList().map(r=>{
@@ -1037,9 +1056,18 @@ document.getElementById('addStuBtn').onclick=()=>{
   box.value=''; save(); drawSet(); render();
 };
 document.getElementById('roster').oninput=e=>{
-  const i=e.target.closest('[data-sren]'); if(!i) return;
-  const s=cls().students.find(x=>x.id===i.dataset.sren); if(!s) return;
-  s.name=i.value; save(); render();
+  const i=e.target.closest('[data-sren]');
+  if(i){
+    const s=cls().students.find(x=>x.id===i.dataset.sren); if(!s) return;
+    s.name=i.value; save(); render(); return;
+  }
+  const n=e.target.closest('[data-sstamp]');
+  if(n){
+    const s=cls().students.find(x=>x.id===n.dataset.sstamp); if(!s) return;
+    if(n.value==='' || n.value==='-') return;
+    s.stamps=Math.max(-999,Math.min(9999,Math.round(Number(n.value)||0)));
+    save(); render();
+  }
 };
 document.getElementById('roster').onclick=e=>{
   const del=e.target.closest('[data-del]'); if(!del) return;
